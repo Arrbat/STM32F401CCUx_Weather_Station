@@ -75,6 +75,7 @@ target_compile_definitions(stm32cubemx INTERFACE
 
 set(APP_SOURCES
     app/src/app.c
+    app/src/diagnostics.c
     app/src/logger.c
     drivers/driver_uart.c
 )
