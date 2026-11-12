@@ -4,7 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-_Static_assert(MAX_LOG_LENGTH <= DRV_UART_TX_BUFFER_SIZE,
+_Static_assert((unsigned int)MAX_LOG_LENGTH
+                   <= (unsigned int)DRV_UART_TX_BUFFER_SIZE,
                "MAX_LOG_LENGTH exceeds the UART driver TX buffer");
 
 static bool
