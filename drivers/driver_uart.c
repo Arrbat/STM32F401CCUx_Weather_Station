@@ -39,7 +39,7 @@ uart_status_from_state(const UART_HandleTypeDef *handle)
 }
 
 static enum drv_uart_status
-drv_uart_transmit(UART_HandleTypeDef *handle, const char *buffer,
+drv_uart_transmit(UART_HandleTypeDef *handle, uint8_t *buffer,
                   size_t buffer_length)
 {
     HAL_StatusTypeDef hal_ret = HAL_OK;
@@ -56,8 +56,7 @@ drv_uart_transmit(UART_HandleTypeDef *handle, const char *buffer,
         return status;
     }
 
-    hal_ret = HAL_UART_Transmit_IT(handle, (uint8_t *)buffer,
-                                   (uint16_t)buffer_length);
+    hal_ret = HAL_UART_Transmit_IT(handle, buffer, (uint16_t)buffer_length);
 
     if (hal_ret == HAL_BUSY)
     {
@@ -99,7 +98,7 @@ drv_uart_init(void *handle)
 enum drv_uart_status
 drv_uart_write(const char *buffer, size_t buffer_length)
 {
-    static char uart_tx_buffer[DRV_UART_TX_BUFFER_SIZE];
+    static uint8_t uart_tx_buffer[DRV_UART_TX_BUFFER_SIZE];
     UART_HandleTypeDef *handle = *drv_uart_handle_storage();
 
     if (buffer == NULL || buffer_length == 0
