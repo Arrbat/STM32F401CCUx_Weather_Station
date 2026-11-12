@@ -79,6 +79,7 @@ set(APP_SOURCES
     app/src/logger.c
     app/src/startup.c
     drivers/driver_uart.c
+    platform/stm32/diagnostics_port.c
 )
 
 target_sources(${PROJECT_NAME} PRIVATE ${APP_SOURCES})
@@ -92,6 +93,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     app/src/
     app/inc/
     drivers/
+    platform/stm32/
     toolchain/
 )
 
