@@ -7,7 +7,7 @@
 
 enum
 {
-    DRV_UART_TX_BUFFER_SIZE = 128,
+    DRV_UART_TX_BUFFER_SIZE = 512U,
 };
 
 enum drv_uart_status
@@ -23,10 +23,9 @@ enum drv_uart_status
 /* A repeated init is accepted only when it uses the original handle. */
 WS_MUST_CHECK enum drv_uart_status drv_uart_init(void *handle);
 
-/* Thread mode only */
-/* 128 bytes frame takes around 11 ms at 115200 baudrate to transmit the message
-   if logs' delay is less than 11 ms TX line will return BUSY state and message
-   will be dropped */
+/*  Thread mode only.
+    A complete message is queued or rejected with BUSY
+    if the ring buffer does not have enough free space. */
 WS_MUST_CHECK enum drv_uart_status drv_uart_write(const char *buffer,
                                                   size_t buffer_length);
 
