@@ -33,11 +33,38 @@ jobs:
       - name: Print tool versions
         run: clang-format --version
 
-      - name: Check formatting (app, drivers, platform, toolchain)
+      - name: Check formatting (app, drivers, platform, toolchain, tests)
         run: |
-          git ls-files -z app/ drivers/ platform/ toolchain/ \
+          git ls-files -z app/ drivers/ platform/ toolchain/ tests/ \
             | grep -zE '\.(c|h)$' \
             | xargs -0 --no-run-if-empty clang-format --dry-run --Werror --style=file
+
+  host-unit-tests:
+    name: Host unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build gcc
+
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Print tool versions
+        run: |
+          cmake --version
+          gcc --version
+
+      - name: Configure host tests
+        run: cmake -S . -B build/host-tests -G Ninja -DMETEOSTATION_HOST_TESTS_ONLY=ON
+
+      - name: Build host tests
+        run: cmake --build build/host-tests
+
+      - name: Run host tests
+        run: ctest --test-dir build/host-tests --output-on-failure
 
   firmware-build:
     name: Firmware build (${{ matrix.build_type }})
