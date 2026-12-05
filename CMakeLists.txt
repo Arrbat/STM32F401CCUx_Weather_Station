@@ -9,7 +9,22 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Debug)
 endif()
 
-project(Weather_Station C CXX ASM)
+option(METEOSTATION_HOST_TESTS_ONLY
+    "Configure only the host-side unit tests" OFF)
+
+if(METEOSTATION_HOST_TESTS_ONLY)
+    project(Weather_Station C)
+else()
+    project(Weather_Station C CXX ASM)
+endif()
+
+if(METEOSTATION_HOST_TESTS_ONLY)
+    include(CTest)
+    if(BUILD_TESTING)
+        add_subdirectory(tests)
+    endif()
+    return()
+endif()
 
 # Flags only for sources
 set(WARN_C
