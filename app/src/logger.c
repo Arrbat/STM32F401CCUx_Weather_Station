@@ -1,12 +1,14 @@
 #include "logger.h"
 #include "driver_uart.h"
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-_Static_assert(MAX_LOG_LENGTH <= DRV_UART_TX_BUFFER_SIZE,
+_Static_assert((unsigned int)MAX_LOG_LENGTH
+                   <= (unsigned int)DRV_UART_TX_BUFFER_SIZE,
                "MAX_LOG_LENGTH exceeds the UART driver TX buffer");
 
-static uint8_t
+static bool
     is_initialized; /* NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
                      */
 
@@ -31,12 +33,12 @@ append(char *dst, size_t pos, size_t limit, const char *src)
 enum logger_status
 logger_init(void)
 {
-    if (is_initialized == 1)
+    if (is_initialized)
     {
         return LOGGER_ERR_ALREADY_INIT;
     }
 
-    is_initialized = 1;
+    is_initialized = true;
     return LOGGER_OK;
 }
 
@@ -48,7 +50,7 @@ logger_log(enum log_level level, const char *message)
     const size_t text_limit = MAX_LOG_LENGTH - 2;
     size_t i = 0;
 
-    if (is_initialized == 0)
+    if (!is_initialized)
     {
         return LOGGER_ERR_NOT_INIT;
     }

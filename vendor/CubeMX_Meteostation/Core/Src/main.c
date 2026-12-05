@@ -20,13 +20,15 @@
 #include "main.h"
 #include "adc.h"
 #include "rtc.h"
-#include "stm32f401xc.h"
 #include "usart.h"
 #include "gpio.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include "app.h"
+#include "diagnostics.h"
+#include "diagnostics_port.h"
+#include "startup.h"
+#include "stm32f401xc.h"
 #include <stdint.h>
 /* USER CODE END Includes */
 
@@ -48,9 +50,6 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-const uint8_t * volatile g_assert_file;
-volatile uint32_t g_assert_line;
-volatile uint32_t g_init_error;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -72,6 +71,8 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
+  static const struct startup_callbacks startup_callbacks = {stm32_diagnostics_write_warning, stm32_diagnostics_delay};
+  diagnostics_set_phase(ERROR_PHASE_BOOT);
 
   /* USER CODE END 1 */
 
@@ -81,6 +82,7 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
+  diagnostics_set_phase(ERROR_PHASE_CLOCK);
 
   /* USER CODE END Init */
 
@@ -88,6 +90,7 @@ int main(void)
   SystemClock_Config();
 
   /* USER CODE BEGIN SysInit */
+  diagnostics_set_phase(ERROR_PHASE_PERIPHERAL);
 
   /* USER CODE END SysInit */
 
@@ -97,11 +100,24 @@ int main(void)
   MX_USART2_UART_Init();
   MX_RTC_Init();
   /* USER CODE BEGIN 2 */
-  enum app_status app_return_code = app_init(&huart2);
-  if (app_return_code != APP_OK)
+  diagnostics_set_phase(ERROR_PHASE_APP_INIT);
+
+  switch (startup_run(&huart2, &startup_callbacks, &huart2))
   {
-    g_init_error = (uint32_t)app_return_code;
-    Error_Handler();
+  case STARTUP_OK:
+      diagnostics_set_phase(ERROR_PHASE_READY);
+      break;
+
+  case STARTUP_DEGRADED:
+  {
+      startup_report_degraded(&startup_callbacks, &huart2);
+      break;
+  }
+
+  case STARTUP_FATAL:
+  default:
+      Error_Handler(); /* does not return */
+      break;
   }
   /* USER CODE END 2 */
 
@@ -174,11 +190,9 @@ void SystemClock_Config(void)
 void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
-  /* User can add his own implementation to report the HAL error return state */
-  __disable_irq();
-  while (1)
-  {
-  }
+  stm32_diagnostics_disable_interrupts();
+  diagnostics_record_error((uint32_t)__get_IPSR(), (uint32_t)(uintptr_t)__builtin_return_address(0));
+  stm32_diagnostics_halt();
   /* USER CODE END Error_Handler_Debug */
 }
 #ifdef USE_FULL_ASSERT
@@ -192,22 +206,9 @@ void Error_Handler(void)
 void assert_failed(uint8_t *file, uint32_t line)
 {
   /* USER CODE BEGIN 6 */
-  __disable_irq();
-  g_assert_file = file;
-  g_assert_line = line;
-
-  if ((CoreDebug->DHCSR & CoreDebug_DHCSR_C_DEBUGEN_Msk) != 0U)
-  {
-    __BKPT(0);
-  }
-
-  /* Debug build/Preset: when an assert is triggered without a debugger attached,
-  the device halts in while(1) (expected behavior).
-  In release builds, USE_FULL_ASSERT is not defined, so this function is not called. */
-  while (1)
-  {
-  }
+  stm32_diagnostics_disable_interrupts();
+  diagnostics_record_assert(file, line);
+  stm32_diagnostics_halt();
   /* USER CODE END 6 */
-
 }
 #endif /* USE_FULL_ASSERT */

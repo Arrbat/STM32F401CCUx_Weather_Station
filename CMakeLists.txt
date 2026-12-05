@@ -9,7 +9,22 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Debug)
 endif()
 
-project(Weather_Station C CXX ASM)
+option(METEOSTATION_HOST_TESTS_ONLY
+    "Configure only the host-side unit tests" OFF)
+
+if(METEOSTATION_HOST_TESTS_ONLY)
+    project(Weather_Station C)
+else()
+    project(Weather_Station C CXX ASM)
+endif()
+
+if(METEOSTATION_HOST_TESTS_ONLY)
+    include(CTest)
+    if(BUILD_TESTING)
+        add_subdirectory(tests)
+    endif()
+    return()
+endif()
 
 # Flags only for sources
 set(WARN_C
@@ -75,8 +90,11 @@ target_compile_definitions(stm32cubemx INTERFACE
 
 set(APP_SOURCES
     app/src/app.c
+    app/src/diagnostics.c
     app/src/logger.c
+    app/src/startup.c
     drivers/driver_uart.c
+    platform/stm32/diagnostics_port.c
 )
 
 target_sources(${PROJECT_NAME} PRIVATE ${APP_SOURCES})
@@ -90,6 +108,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     app/src/
     app/inc/
     drivers/
+    platform/stm32/
     toolchain/
 )
 

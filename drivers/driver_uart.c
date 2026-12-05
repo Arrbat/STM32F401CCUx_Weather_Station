@@ -1,7 +1,18 @@
 #include "driver_uart.h"
 #include "usart.h"
+#include <stdbool.h>
 #include <stdint.h>
-#include <string.h>
+
+/* These queue variables are shared with the UART completion ISR. */
+/* NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables) */
+static uint8_t uart_tx_buffer[DRV_UART_TX_BUFFER_SIZE];
+static volatile size_t uart_tx_head;
+static volatile size_t uart_tx_tail;
+static volatile size_t uart_tx_used;
+static volatile size_t uart_tx_in_flight_length;
+static volatile bool uart_tx_active;
+static volatile enum drv_uart_status uart_tx_deferred_status;
+/* NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables) */
 
 static UART_HandleTypeDef **
 drv_uart_handle_storage(void)
@@ -10,65 +21,54 @@ drv_uart_handle_storage(void)
     return &handle;
 }
 
-/*
- * gState is used directly instead of HAL_UART_GetState(): GetState returns
- * gState | RxState.
- * gState can only go BUSY_TX -> READY asynchronously (TX ISR). READY ->
- * BUSY_TX happens only in HAL_UART_Transmit_IT(), called from thread mode.
- * So a "READY" reading cannot become stale before memcpy().
- */
-static enum drv_uart_status
-uart_status_from_state(const UART_HandleTypeDef *handle)
+static uint32_t
+uart_lock(void)
 {
-    switch (handle->gState)
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    return primask;
+}
+
+static void
+uart_unlock(uint32_t primask)
+{
+    if (primask == 0U)
     {
-    case HAL_UART_STATE_READY:
-        return DRV_UART_OK;
-    case HAL_UART_STATE_RESET:
-        return DRV_UART_ERR_NOT_INIT;
-    case HAL_UART_STATE_BUSY:
-    case HAL_UART_STATE_BUSY_TX:
-    case HAL_UART_STATE_BUSY_RX:
-    case HAL_UART_STATE_BUSY_TX_RX:
-        return DRV_UART_ERR_BUSY;
-    case HAL_UART_STATE_TIMEOUT:
-    case HAL_UART_STATE_ERROR:
-    default:
-        return DRV_UART_ERR_HAL;
+        __enable_irq();
     }
 }
 
-static enum drv_uart_status
-drv_uart_transmit(UART_HandleTypeDef *handle, const char *buffer,
-                  size_t buffer_length)
+static size_t
+uart_ring_advance(size_t index, size_t length)
 {
-    HAL_StatusTypeDef hal_ret = HAL_OK;
+    return (index + length) % (size_t)DRV_UART_TX_BUFFER_SIZE;
+}
 
-    if (handle == NULL || buffer == NULL || buffer_length == 0
-        || buffer_length > DRV_UART_TX_BUFFER_SIZE)
+static enum drv_uart_status
+uart_tx_start(UART_HandleTypeDef *handle)
+{
+    size_t transfer_length = (size_t)DRV_UART_TX_BUFFER_SIZE - uart_tx_tail;
+
+    if (transfer_length > uart_tx_used)
     {
-        return DRV_UART_ERR_PARAM;
+        transfer_length = uart_tx_used;
     }
 
-    enum drv_uart_status status = uart_status_from_state(handle);
-    if (status != DRV_UART_OK)
-    {
-        return status;
-    }
+    HAL_StatusTypeDef hal_status = HAL_UART_Transmit_IT(
+        handle, &uart_tx_buffer[uart_tx_tail], (uint16_t)transfer_length);
 
-    hal_ret = HAL_UART_Transmit_IT(handle, (uint8_t *)buffer,
-                                   (uint16_t)buffer_length);
-
-    if (hal_ret == HAL_BUSY)
+    if (hal_status == HAL_BUSY)
     {
         return DRV_UART_ERR_BUSY;
     }
 
-    if (hal_ret != HAL_OK)
+    if (hal_status != HAL_OK)
     {
         return DRV_UART_ERR_HAL;
     }
 
+    uart_tx_in_flight_length = transfer_length;
+    uart_tx_active = true;
     return DRV_UART_OK;
 }
 
@@ -99,7 +99,6 @@ drv_uart_init(void *handle)
 enum drv_uart_status
 drv_uart_write(const char *buffer, size_t buffer_length)
 {
-    static char uart_tx_buffer[DRV_UART_TX_BUFFER_SIZE];
     UART_HandleTypeDef *handle = *drv_uart_handle_storage();
 
     if (buffer == NULL || buffer_length == 0
@@ -113,14 +112,77 @@ drv_uart_write(const char *buffer, size_t buffer_length)
         return DRV_UART_ERR_NOT_INIT;
     }
 
-    /* Must precede memcpy(): the TX ISR may still be reading the buffer. */
-    enum drv_uart_status status = uart_status_from_state(handle);
-    if (status != DRV_UART_OK)
+    uint32_t primask = uart_lock();
+
+    if (uart_tx_deferred_status != DRV_UART_OK)
     {
+        enum drv_uart_status status = uart_tx_deferred_status;
+        uart_tx_deferred_status = DRV_UART_OK;
+        uart_unlock(primask);
         return status;
     }
 
-    memcpy(uart_tx_buffer, buffer, buffer_length);
+    if (!uart_tx_active && uart_tx_used > 0U)
+    {
+        enum drv_uart_status status = uart_tx_start(handle);
+        if (status != DRV_UART_OK)
+        {
+            uart_unlock(primask);
+            return status;
+        }
+    }
 
-    return drv_uart_transmit(handle, uart_tx_buffer, buffer_length);
+    if (buffer_length > (size_t)DRV_UART_TX_BUFFER_SIZE - uart_tx_used)
+    {
+        uart_unlock(primask);
+        return DRV_UART_ERR_BUSY;
+    }
+
+    size_t original_head = uart_tx_head;
+    size_t original_used = uart_tx_used;
+
+    for (size_t i = 0U; i < buffer_length; i++)
+    {
+        uart_tx_buffer[uart_tx_head] = (uint8_t)buffer[i];
+        uart_tx_head = uart_ring_advance(uart_tx_head, 1U);
+    }
+    uart_tx_used += buffer_length;
+
+    if (!uart_tx_active)
+    {
+        enum drv_uart_status status = uart_tx_start(handle);
+        if (status != DRV_UART_OK)
+        {
+            uart_tx_head = original_head;
+            uart_tx_used = original_used;
+            uart_unlock(primask);
+            return status;
+        }
+    }
+
+    uart_unlock(primask);
+    return DRV_UART_OK;
+}
+
+void
+HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
+{
+    if (huart != *drv_uart_handle_storage() || !uart_tx_active)
+    {
+        return;
+    }
+
+    uart_tx_tail = uart_ring_advance(uart_tx_tail, uart_tx_in_flight_length);
+    uart_tx_used -= uart_tx_in_flight_length;
+    uart_tx_in_flight_length = 0U;
+    uart_tx_active = false;
+
+    if (uart_tx_used > 0U)
+    {
+        enum drv_uart_status status = uart_tx_start(huart);
+        if (status != DRV_UART_OK)
+        {
+            uart_tx_deferred_status = status;
+        }
+    }
 }

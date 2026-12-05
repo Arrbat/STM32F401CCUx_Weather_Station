@@ -33,13 +33,38 @@ jobs:
       - name: Print tool versions
         run: clang-format --version
 
-      - name: Check formatting (app, lib, drivers)
+      - name: Check formatting (app, drivers, platform, toolchain, tests)
         run: |
-          git ls-files \
-            'app/*.c' 'app/*.h' \
-            'lib/*.c' 'lib/*.h' \
-            'drivers/*.c' 'drivers/*.h' \
-            | xargs --no-run-if-empty clang-format --dry-run --Werror --style=file
+          git ls-files -z app/ drivers/ platform/ toolchain/ tests/ \
+            | grep -zE '\.(c|h)$' \
+            | xargs -0 --no-run-if-empty clang-format --dry-run --Werror --style=file
+
+  host-unit-tests:
+    name: Host unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build gcc
+
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Print tool versions
+        run: |
+          cmake --version
+          gcc --version
+
+      - name: Configure host tests
+        run: cmake -S . -B build/host-tests -G Ninja -DMETEOSTATION_HOST_TESTS_ONLY=ON
+
+      - name: Build host tests
+        run: cmake --build build/host-tests
+
+      - name: Run host tests
+        run: ctest --test-dir build/host-tests --output-on-failure
 
   firmware-build:
     name: Firmware build (${{ matrix.build_type }})
@@ -108,11 +133,11 @@ jobs:
       - name: Configure (generate compile_commands.json)
         run: cmake --preset Debug
 
-      - name: Run clang-tidy (app, lib, drivers)
+      - name: Run clang-tidy (app, drivers, platform, toolchain)
         run: |
           ARGS=(
             -p build/Debug
-            "--header-filter=^${GITHUB_WORKSPACE}/(app|lib|drivers)/"
+            "--header-filter=^${GITHUB_WORKSPACE}/(app|drivers|platform|toolchain)/"
             --extra-arg=--target=arm-none-eabi
             --extra-arg=-Qunused-arguments
             --extra-arg=-Wno-unknown-argument
@@ -122,5 +147,6 @@ jobs:
           done < <(echo | arm-none-eabi-gcc -E -Wp,-v -xc - 2>&1 \
                      | sed -n 's|^ \(/.*\)|\1|p' \
                      | grep -v '/lib/gcc/')
-          git ls-files 'app/*.c' 'lib/*.c' 'drivers/*.c' \
-            | xargs --no-run-if-empty -P "$(nproc)" -n1 clang-tidy "${ARGS[@]}"
+          git ls-files -z app/ drivers/ platform/ toolchain/ \
+            | grep -zE '\.c$' \
+            | xargs -0 --no-run-if-empty -P "$(nproc)" -n1 clang-tidy "${ARGS[@]}"
